@@ -43,7 +43,7 @@ TYPES = {
     "mugs": ["DRINKING_CUP"],
 }
 CATEGORY = {t: c for c, ts in TYPES.items() for t in ts}
-CAP = 1200  # per category, so no single one dominates
+CAP = 2500  # per category, so no single one dominates
 MIN = 20    # smaller categories are dropped
 
 
@@ -137,7 +137,6 @@ class Clip:
         self.vision = ort.InferenceSession(hf_hub_download(MODEL, "onnx/vision_model.onnx"))
         self.words = ort.InferenceSession(hf_hub_download(MODEL, "onnx/text_model_quantized.onnx"))
         self.tok = Tokenizer.from_file(hf_hub_download(MODEL, "tokenizer.json"))
-        self.tok.no_padding()
 
     def images(self, batch):
         x = np.stack([np.asarray(im.resize((224, 224), Image.BICUBIC), "f4") / 255 for im in batch])

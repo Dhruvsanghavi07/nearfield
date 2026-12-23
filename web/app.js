@@ -1,17 +1,12 @@
+import { describe, emptyState, matches, phrase, understand } from './chat.js';
+
 const $ = id => document.getElementById(id);
-const EFS = [24, 32, 48, 64, 128, 256, 512], K = 24;
-const CLASSES = ['T-shirt', 'trousers', 'pullover', 'dress', 'coat', 'sandal', 'shirt', 'sneaker', 'bag', 'ankle boot'];
-let nf, D, current, page = 0;
+const PAGE = 12, K = 400, EF = 512;
+const CLIP = 'Xenova/clip-vit-base-patch32';
+const LIB = 'https://cdn.jsdelivr.net/npm/@huggingface/transformers@4.3.2';
+let nf, D, items, ready, qptr, state = emptyState(), shown = [], view = null, model = null;
 
-// Shows one photo out of a sprite sheet.
-function paint(el, sheet, i) {
-  const c = i % D.cols, r = Math.floor(i / D.cols);
-  el.style.backgroundImage = `url(sheets/${sheet}.webp)`;
-  el.style.backgroundSize = `${D.cols * 100}% ${D.rows * 100}%`;
-  el.style.backgroundPosition = `${c / (D.cols - 1) * 100}% ${r / (D.rows - 1) * 100}%`;
-}
-const paintItem = (el, id) => paint(el, Math.floor(id / (D.cols * D.rows)), id % (D.cols * D.rows));
-
+// ---- loading
 async function download(url, onProgress) {
   const res = await fetch(url);
   if (!res.ok) throw new Error(`${url}: ${res.status}`);
@@ -27,91 +22,173 @@ async function download(url, onProgress) {
   for (const p of parts) { all.set(p, at); at += p.length; }
   return all;
 }
-
-// The module needs almost nothing from the host, so any other system call just reports "not supported".
+// The module needs almost nothing from the host, so any system call just reports "not supported".
 async function engine(bytes) {
-  const mod = await WebAssembly.compile(bytes);
-  const env = {};
+  const mod = await WebAssembly.compile(bytes), env = {};
   for (const { module, name } of WebAssembly.Module.imports(mod)) (env[module] ??= {})[name] = () => 52;
   const { exports } = await WebAssembly.instantiate(mod, env);
   exports._initialize?.();
   return exports;
 }
 
+// ---- search
 const hits = n => {
   const v = new DataView(nf.memory.buffer, nf.nf_hits(), n * 8);
   return Array.from({ length: n }, (_, i) => v.getUint32(i * 8, true));
 };
-// Browsers round their clocks, so repeat until enough time has passed and take the average.
+// Browsers round their clocks, so repeat for a few milliseconds and take the average.
 function timed(fn, ms) {
   const t = performance.now();
   let n = 0;
   do { fn(); n++; } while (performance.now() - t < ms);
   return (performance.now() - t) / n;
 }
+function nearest(vec) {
+  new Float32Array(nf.memory.buffer, qptr, D.dim).set(vec);
+  const ms = timed(() => nf.nf_search(qptr, K, EF), 8);
+  const ids = hits(nf.nf_search(qptr, K, EF)), measured = nf.nf_evaluated();
+  const slow = timed(() => nf.nf_exact(qptr, K), 16);
+  const truth = new Set(hits(nf.nf_exact(qptr, K)).slice(0, 24));
+  const right = ids.slice(0, 24).filter(i => truth.has(i)).length;
+  return { ids, ms, slow, measured, right, total: truth.size };
+}
 
-function run() {
-  const ef = EFS[$('ef').value];
-  $('efv').textContent = ef;
-  const self = current.item, k = K + (self == null ? 0 : 1);
-  new Float32Array(nf.memory.buffer, current.ptr, D.dim).set(current.vec);
-  const fast = timed(() => nf.nf_search(current.ptr, k, ef), 12);
-  const found = hits(nf.nf_search(current.ptr, k, ef)).filter(i => i !== self).slice(0, K);
-  const seen = nf.nf_evaluated();
-  const slow = timed(() => nf.nf_exact(current.ptr, k), 25);
-  const truth = new Set(hits(nf.nf_exact(current.ptr, k)).filter(i => i !== self).slice(0, K));
-  const right = found.filter(i => truth.has(i)).length;
+// Common phrases ship with their vectors. Anything else needs CLIP's text half, fetched once on first use.
+async function loadModel() {
+  const note = say('bot', 'That needs the language model. Downloading it once, about 65 MB…');
+  const { AutoTokenizer, CLIPTextModelWithProjection } = await import(LIB);
+  const progress_callback = p => {
+    if (p.status === 'progress' && p.file?.endsWith('.onnx') && p.total)
+      note.textContent = `Downloading the language model, once only: ${Math.round(p.loaded / 1e6)} of ${Math.round(p.total / 1e6)} MB`;
+  };
+  const [tok, net] = await Promise.all([AutoTokenizer.from_pretrained(CLIP),
+    CLIPTextModelWithProjection.from_pretrained(CLIP, { dtype: 'q8', progress_callback })]);
+  note.textContent = 'The language model is ready, so you can describe anything now.';
+  return { tok, net };
+}
+async function vectorFor(text) {
+  const i = D.phrases.indexOf(text);
+  if (i >= 0) return Array.from(D.phraseVectors.subarray(i * D.dim, (i + 1) * D.dim));
+  model ??= loadModel().catch(e => { model = null; throw e; });
+  const { tok, net } = await model;
+  const { text_embeds } = await net(tok([text], { padding: true, truncation: true }));
+  return Array.from(text_embeds.data);
+}
 
-  $('status').textContent = `Found ${right} of the ${K} closest matches, ${Math.round(slow / fast)} times faster than checking everything.`;
-  $('race').hidden = false;
-  $('t1').textContent = `${fast.toFixed(3)} ms`;
-  $('n1').textContent = `Nearfield, ${seen.toLocaleString()} items measured`;
-  $('b1').style.width = `${fast / slow * 100}%`;
-  $('t2').textContent = `${slow.toFixed(2)} ms`;
-  $('n2').textContent = `checking all ${D.count.toLocaleString()}`;
-  $('b2').style.width = '100%';
-  $('grid').replaceChildren(...found.map(id => {
+// Ranked ids that pass the hard requirements (category, "no leather", color label). If no label
+// matches the color, fall back to how the photo looks and say so.
+function filter(ids, s) {
+  const strict = ids.filter(i => matches(items[i], s));
+  if (strict.length >= 3 || !s.colors.length) return { ids: strict, loose: false };
+  const loose = ids.filter(i => !strict.includes(i) && matches(items[i], s, false));
+  return { ids: [...strict, ...loose], loose: loose.length > 0, exactColor: strict.length };
+}
+
+// ---- page
+function say(who, text, pic) {
+  const el = document.createElement('div');
+  el.className = `msg ${who}`;
+  if (pic != null) { const im = new Image(); im.src = `p/${pic}.webp`; im.alt = ''; el.append(im); }
+  el.append(text);
+  $('log').append(el);
+  $('log').scrollTop = $('log').scrollHeight;
+  return el;
+}
+function draw(title, result, list, page) {
+  view = { title, result, list, page };
+  shown = list.slice(0, (page + 1) * PAGE);
+  $('title').textContent = title;
+  const b = t => Object.assign(document.createElement('b'), { textContent: t });
+  $('stats').replaceChildren('Searched ', b(items.length.toLocaleString()), ' products in ', b(`${result.ms.toFixed(2)} ms`),
+    ` by measuring ${result.measured.toLocaleString()} of them, and found `, b(`${result.right} of the ${result.total}`),
+    ` closest. Checking every one took ${result.slow.toFixed(2)} ms.`);
+  $('grid').replaceChildren(...shown.map((id, i) => {
+    const it = items[id], el = document.createElement('button'), pic = document.createElement('span'), im = new Image(),
+      num = document.createElement('span'), name = document.createElement('span');
+    el.type = 'button'; el.className = 'item'; el.title = `Find items like this: ${it.n}`;
+    pic.className = 'pic'; im.loading = i < 12 ? 'eager' : 'lazy'; im.src = `p/${id}.webp`; im.alt = '';
+    num.className = 'num'; num.textContent = i + 1;
+    name.className = 'name'; name.textContent = it.n;
+    pic.append(im, num); el.append(pic, name);
+    el.onclick = () => ask(null, id);
+    return el;
+  }));
+  $('more').hidden = shown.length >= list.length;
+}
+function chips(list) {
+  $('chips').replaceChildren(...list.map(t => {
     const b = document.createElement('button');
-    b.className = 'photo'; b.type = 'button';
-    b.setAttribute('aria-label', `Search with this ${CLASSES[D.classes[id]]}`);
-    paintItem(b, id);
-    b.onclick = () => choose({ item: id });
+    b.type = 'button'; b.textContent = t; b.onclick = () => ask(t);
     return b;
   }));
 }
 
-function choose({ query, item }) {
-  const ptr = current?.ptr ?? nf.nf_alloc(D.dim * 4);
-  let vec;
-  if (item == null) { vec = D.queries[query]; paint($('big'), 'q', query); }
-  else {
-    vec = Array.from(new Float32Array(nf.memory.buffer, nf.nf_get(item), D.dim));
-    paintItem($('big'), item);
+const HELP = 'Tell me what you want, such as "a green velvet sofa" or "black boots". Then narrow it: "in brown", "not leather", "more like the second one". You can also click any photo.';
+
+async function search(s, title) {
+  state = s;
+  const result = nearest(await vectorFor(phrase(s)));
+  const f = filter(result.ids, s);
+  if (!f.ids.length) {
+    say('bot', `I couldn't find any ${describe(s)}. Try fewer details or another color.`);
+    chips(['Show me sofas', 'Black boots', 'What can you do?']);
+    return;
   }
-  $('big').setAttribute('aria-label', `Selected ${CLASSES[item == null ? D.queryClass[query] : D.classes[item]]}`);
-  current = { ptr, vec, item, query };
-  for (const b of $('strip').children) b.setAttribute('aria-pressed', String(Number(b.dataset.q) === query));
-  run();
+  draw(title ?? describe(s), result, f.ids, 0);
+  const what = describe(s);
+  say('bot', f.loose
+    ? (f.exactColor ? `Only ${f.exactColor} of these ${f.exactColor === 1 ? 'is' : 'are'} labelled ${s.colors.join(' or ')}, so I added the closest by look.`
+      : `Nothing suitable is labelled ${s.colors.join(' or ')}, so these are the closest by look.`)
+    : `Here are ${f.ids.length > PAGE ? 'the best matches' : f.ids.length === 1 ? 'the one match' : `${f.ids.length} matches`} for ${what}. Want to narrow it down?`);
+  const next = ['black', 'brown', 'blue', 'white'].filter(c => !s.colors.includes(c)).slice(0, 2).map(c => `In ${c}`);
+  chips([...next, 'More like the first one']);
+}
+async function similar(id, colors = []) {
+  const it = items[id];
+  const vec = Array.from(new Float32Array(nf.memory.buffer, nf.nf_get(id), D.dim));
+  const s = { ...emptyState(), category: it.c, colors };
+  const result = nearest(vec);
+  const f = filter(result.ids.filter(i => i !== id), s);
+  state = s;
+  if (!f.ids.length) return say('bot', 'I couldn\'t find anything close to that one.');
+  draw(`Like: ${it.n}`, result, f.ids, 0);
+  say('bot', f.loose ? `I found few similar ones labelled ${colors.join(' or ')}, so some of these match by look only.`
+    : `These ${it.c} look most like it${colors.length ? `, in ${colors.join(' or ')}` : ''}.`);
+  chips(['In black', 'In brown', 'More like the first one']);
 }
 
-function strip() {
-  const per = 18, start = page * per;
-  $('strip').replaceChildren(...Array.from({ length: per }, (_, j) => {
-    const q = (start + j) % D.queries.length, b = document.createElement('button');
-    b.className = 'photo'; b.type = 'button'; b.dataset.q = q;
-    b.setAttribute('aria-label', `Search with this ${CLASSES[D.queryClass[q]]}`);
-    b.setAttribute('aria-pressed', String(current?.query === q));
-    paint(b, 'q', q);
-    b.onclick = () => choose({ query: q });
-    return b;
-  }));
+let busy = false;
+async function ask(text, id = null) {
+  if (busy || !ready) return;
+  busy = true; $('send').disabled = true;
+  try {
+    if (id != null) { say('me', 'More like this', id); await similar(id); return; }
+    say('me', text);
+    const u = understand(text, state);
+    if (u.kind === 'help') { say('bot', HELP); chips(['Red shoes', 'A green sofa', 'Gold rings']); }
+    else if (u.kind === 'thanks') say('bot', 'You\'re welcome. Tell me if you want to look for something else.');
+    else if (u.kind === 'unclear') { say('bot', 'I only help with finding products, and I didn\'t catch one there. Try something like "blue rug" or "leather backpack".'); chips(['Blue rugs', 'Brown backpacks', 'What can you do?']); }
+    else if (u.kind === 'more') more();
+    else if (u.kind === 'like') {
+      const target = shown[u.position === -1 ? shown.length - 1 : u.position - 1];
+      if (target == null) say('bot', shown.length ? `I'm showing ${shown.length} items, so pick a number from 1 to ${shown.length}.` : 'Search for something first, then pick one.');
+      else await similar(target, u.colors);
+    } else await search(u.state);
+  } catch (e) {
+    console.error(e);
+    say('bot', 'The language model didn\'t load, so I can only search by plain product and color for now, such as "black boots".');
+  } finally { busy = false; $('send').disabled = false; }
+}
+function more() {
+  if (!view || shown.length >= view.list.length) return say('bot', 'That\'s everything I found for this one.');
+  draw(view.title, view.result, view.list, view.page + 1);
+  say('bot', `Now showing ${shown.length}.`);
 }
 
-function charts() {
-  if (!D.bench) return;
+function charts(bench) {
   const names = { fashion: 'Product photos', words: 'Word embeddings' };
   const show = { 'nearfield u8': 'Nearfield 8-bit', 'faiss HNSWSQ 8-bit': 'FAISS 8-bit', nearfield: 'Nearfield', 'faiss HNSWFlat': 'FAISS', hnswlib: 'hnswlib' };
-  $('charts').replaceChildren(...Object.entries(D.bench.datasets).map(([key, d]) => {
+  $('charts').replaceChildren(...Object.entries(bench.datasets).map(([key, d]) => {
     const box = document.createElement('div'), h = document.createElement('h3'), s = document.createElement('small');
     h.textContent = names[key];
     s.textContent = `${d.n.toLocaleString()} vectors, ${d.dim} dimensions`;
@@ -119,7 +196,7 @@ function charts() {
     const top = Math.max(...Object.keys(show).map(e => d.engines[e]['qps_at_0.95'] ?? 0));
     for (const [e, label] of Object.entries(show)) {
       const q = d.engines[e]['qps_at_0.95'], row = document.createElement('div');
-      row.className = 'eng' + (e.startsWith('nearfield') ? ' me' : '');
+      row.className = 'eng' + (e.startsWith('nearfield') ? ' top' : '');
       const a = document.createElement('span'), t = document.createElement('div'), i = document.createElement('i'), u = document.createElement('u');
       a.textContent = label; i.style.width = `${(q ?? 0) / top * 100}%`; t.append(i);
       u.textContent = q ? Math.round(q).toLocaleString() : 'n/a';
@@ -130,22 +207,36 @@ function charts() {
   $('bench').hidden = false;
 }
 
+$('form').onsubmit = e => {
+  e.preventDefault();
+  const t = $('say').value.trim();
+  if (!t || busy || !ready) return;
+  $('say').value = '';
+  ask(t);
+};
+$('more').onclick = more;
+
 try {
-  const meta = download('data.json').then(b => JSON.parse(new TextDecoder().decode(b)));
-  const [m, wasm, index] = await Promise.all([meta, download('nearfield.wasm'),
-    download('index.bin', n => { $('status').textContent = `Loading 60,000 items… ${(n / 1e6).toFixed(1)} MB`; })]);
-  D = m;
+  const [cat, ph, wasm, index] = await Promise.all([
+    download('catalog.json').then(b => JSON.parse(new TextDecoder().decode(b))), download('phrases.bin'), download('nearfield.wasm'),
+    download('index.bin', n => { $('title').textContent = `Loading the catalogue… ${(n / 1e6).toFixed(1)} MB`; })]);
+  D = { ...cat, phraseVectors: new Int8Array(ph.buffer) };
+  items = cat.items.map(([n, c, k]) => ({ n, c: cat.categories[c], k }));
   nf = await engine(wasm);
   const p = nf.nf_alloc(index.length);
   new Uint8Array(nf.memory.buffer, p, index.length).set(index);
   nf.nf_load(p, index.length);
   nf.nf_free(p);
-  strip(); charts();
-  choose({ query: 19 });
-  let wait;
-  $('ef').oninput = () => { $('efv').textContent = EFS[$('ef').value]; clearTimeout(wait); wait = setTimeout(run, 60); };
-  $('more').onclick = () => { page = (page + 1) % Math.ceil(D.queries.length / 18); strip(); };
+  qptr = nf.nf_alloc(D.dim * 4);
+  ready = true; $('send').disabled = false;
+  $('intro').textContent = `${items.length.toLocaleString()} real product photos, searched by what they show.`;
+  const r = cat.report;
+  $('quality').textContent = `Checked on this catalogue: in text searches for each kind of product, ${Math.round(r.category_precision_at_12 * 100)}% of the top 12 photos were the right kind, against ${Math.round(r.category_precision_by_chance * 100)}% for picking at random. That is CLIP on its own, before the assistant filters by product label.`;
+  say('bot', `Hi! ${HELP}`);
+  await search({ ...emptyState(), category: 'shoes', colors: ['red'] });
+  chips(['A green sofa', 'Gold rings', 'In black']);
+  download('bench.json').then(b => charts(JSON.parse(new TextDecoder().decode(b)))).catch(() => {});
 } catch (e) {
   console.error(e);
-  $('status').textContent = 'The search engine could not load in this browser. Try a current version of Chrome, Firefox or Safari.';
+  $('title').textContent = 'The search engine could not load in this browser. Try a current version of Chrome, Firefox or Safari.';
 }
