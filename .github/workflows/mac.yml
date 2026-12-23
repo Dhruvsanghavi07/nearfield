@@ -1,0 +1,18 @@
+name: Apple silicon
+# Tests the NEON kernels. Separate from CI because hosted Mac runners can queue for hours.
+on:
+  push:
+    paths: ["include/**", "python/**", "tests/test_core.cpp", "tests/test_python.py", ".github/workflows/mac.yml"]
+  workflow_dispatch:
+jobs:
+  test:
+    runs-on: macos-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with: { python-version: "3.12" }
+      - run: c++ -std=c++17 -O3 -Wall -Wextra -Werror -pthread tests/test_core.cpp -o test_core && ./test_core
+      - run: pip install ".[dev]"
+      - run: pytest -q tests
+      - run: ruff check .
+      - run: node --test tests/chat.test.mjs

@@ -4,10 +4,7 @@ on:
   pull_request:
 jobs:
   test:
-    strategy:
-      matrix:
-        os: [ubuntu-latest, macos-latest]  # x86 (AVX2/AVX-512) and Apple silicon (NEON)
-    runs-on: ${{ matrix.os }}
+    runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-python@v5
