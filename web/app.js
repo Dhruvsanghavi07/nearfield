@@ -77,7 +77,8 @@ async function vectorFor(text) {
   }
   const { tok, net } = await model;
   const { text_embeds } = await net(tok([text], { padding: true, truncation: true }));
-  return Array.from(text_embeds.data);
+  const v = Array.from(text_embeds.data), size = Math.hypot(...v);
+  return v.map((x, d) => x / size - D.textMean[d]);  // centred like the photos (see build.py)
 }
 
 // Ranked ids that pass the hard requirements (category, "no leather", color label). If no label

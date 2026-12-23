@@ -14,6 +14,7 @@ test('reads color, category and style', () => {
 test('plain color and category give the precomputed phrase', () => {
   assert.equal(phrase(talk('I am looking for a blue sofa').state), 'a photo of a blue sofa');
   assert.equal(phrase(talk('lamps').state), 'a photo of a lamp');
+  assert.equal(phrase(talk('orange ottoman').state), 'a photo of an orange ottoman');
 });
 test('refines the current search', () => {
   const s = talk('leather handbags', 'in black', 'not leather').state;

@@ -204,6 +204,12 @@ def evaluate(items, x, texts, vectors, index):
     return report
 
 
+def build_index(x):
+    index = nearfield.Index(x.shape[1], metric="cosine", storage="u8", M=12)
+    index.add(x)
+    return index
+
+
 def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("out", nargs="?", default="site", type=Path)
@@ -226,10 +232,14 @@ def main():
     items, x = [items[i] for i in keep], x[keep]
     print(f"{len(items):,} left after removing near-duplicates")
 
-    index = nearfield.Index(x.shape[1], metric="cosine", storage="u8", M=12)
-    index.add(x)
+    # CLIP puts photos and text in separate regions, with a few extreme dimensions that 8-bit storage
+    # would clip. Centring each kind on its own mean removes both problems.
+    before = evaluate(items, x, texts, vectors, build_index(x))
+    text_mean = vectors.mean(0)
+    x, vectors = Clip.unit(x - x.mean(0)), Clip.unit(vectors - text_mean)
+    index = build_index(x)
     index.save(str(out / "index.bin"))
-    report = evaluate(items, x, texts, vectors, index)
+    report = {**evaluate(items, x, texts, vectors, index), "before_centring": before}
 
     def save(i):
         im = photo(items[i])
@@ -241,7 +251,7 @@ def main():
     (out / "catalog.json").write_text(json.dumps({
         "dim": x.shape[1], "categories": cats, "report": report,
         "items": [[it["n"], cats.index(it["c"]), it["k"]] for it in items],
-        "phrases": [t for t, _, _ in texts]}, separators=(",", ":"), ensure_ascii=False))
+        "phrases": [t for t, _, _ in texts], "textMean": [round(float(v), 6) for v in text_mean]}, separators=(",", ":"), ensure_ascii=False))
     np.round(vectors * 127 / np.abs(vectors).max(1, keepdims=True)).astype("i1").tofile(out / "phrases.bin")
     results = HERE.parent / "bench" / "results.json"
     shutil.copy(results, out / "bench.json")

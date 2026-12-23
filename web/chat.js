@@ -105,8 +105,11 @@ export const one = c => PAIRS.has(c) ? c : SINGULAR[c] ?? c.replace(/s$/, '');
 const named = s => s.words.some(w => WORDS.some(([x, c]) => x === w && c === s.category));
 
 // The sentence given to the image-text model. The build script precomputes the plain color + category ones.
-export const phrase = s => ['a photo of', PAIRS.has(s.category) ? '' : 'a', s.colors.join(' and '), s.words.join(' '),
-  s.category ? (named(s) ? '' : one(s.category)) : s.words.length ? '' : 'product'].filter(Boolean).join(' ');
+export const phrase = s => {
+  const what = [s.colors.join(' and '), s.words.join(' '),
+    s.category ? (named(s) ? '' : one(s.category)) : s.words.length ? '' : 'product'].filter(Boolean).join(' ');
+  return `a photo of ${PAIRS.has(s.category) ? '' : /^[aeiou]/.test(what) ? 'an ' : 'a '}${what}`;
+};
 
 export const describe = s => [s.colors.join(' and '), s.words.join(' '),
   s.category ? (named(s) ? '' : s.category) : s.words.length ? '' : 'products'].filter(Boolean).join(' ') +
