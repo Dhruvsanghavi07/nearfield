@@ -30,6 +30,8 @@ jobs:
         with:
           path: ~/.cache/nearfield-demo
           key: catalogue-${{ hashFiles('web/build.py') }}-${{ github.run_id }}
+      - run: pip install playwright && playwright install --with-deps chromium
+      - run: python tests/e2e.py site  # chats with the real page before it can go live
       - uses: actions/upload-pages-artifact@v3
         with: { path: site }
   # A separate job, so a failed deploy can be retried without uploading the site twice.

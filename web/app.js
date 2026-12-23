@@ -1,7 +1,7 @@
 import { describe, emptyState, matches, phrase, understand } from './chat.js';
 
 const $ = id => document.getElementById(id);
-const PAGE = 12, ENOUGH = 48, WIDTHS = [128, 512, 2048];  // widen the search only while too few results pass the filter
+const PAGE = 12, ENOUGH = 48, WIDTHS = [128, 512, 2048];  // widen only while too few results pass the filter
 const CLIP = 'Xenova/clip-vit-base-patch32';
 const LIB = 'https://cdn.jsdelivr.net/npm/@huggingface/transformers@4.3.2';
 let nf, D, items, ready, qptr, state = emptyState(), shown = [], view = null, model = null;
@@ -50,6 +50,9 @@ function nearest(vec, s, skip = -1) {
     const ids = hits(nf.nf_search(qptr, k, k)), measured = nf.nf_evaluated();
     out = { ...filter(ids.filter(i => i !== skip), s), k, first: ids.slice(0, 24), measured };
     if (out.ids.length >= ENOUGH && !out.loose) break;
+  }
+  if (out.ids.length < PAGE) {  // rare: rank the whole catalogue rather than miss items that do exist
+    out = { ...out, ...filter(hits(nf.nf_exact(qptr, items.length)).filter(i => i !== skip), s) };
   }
   const truth = new Set(hits(nf.nf_exact(qptr, 24)));
   return { ...out, right: out.first.filter(i => truth.has(i)).length, total: truth.size,
@@ -240,7 +243,7 @@ try {
   ready = true; $('send').disabled = false;
   $('intro').textContent = `${items.length.toLocaleString()} real product photos, searched by what they show.`;
   const r = cat.report;
-  $('quality').textContent = `Checked on this catalogue: in text searches for each kind of product, ${Math.round(r.category_precision_at_12 * 100)}% of the top 12 photos were the right kind, against ${Math.round(r.category_precision_by_chance * 100)}% for picking at random. That is CLIP on its own, before the assistant filters by product label.`;
+  $('quality').textContent = `Checked on this catalogue: in text searches for each kind of product, ${Math.round(r.category_precision_at_12 * 100)}% of the top 12 photos were the right kind, against ${Math.round(r.category_precision_by_chance * 100)}% for picking at random. That is CLIP on its own, before the assistant filters by product label. Storing one byte per number instead of four keeps ${Math.round(r.text_recall_ef128 * 100)}% of the full-precision top 24.`;
   say('bot', `Hi! ${HELP}`);
   await search({ ...emptyState(), category: 'shoes', colors: ['red'] });
   chips(['A green sofa', 'Gold rings', 'In black']);
