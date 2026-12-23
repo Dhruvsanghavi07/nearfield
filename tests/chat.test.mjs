@@ -1,7 +1,7 @@
 // Run with: node --test tests/chat.test.mjs
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { describe, emptyState, matches, mentions, phrase, understand } from '../web/chat.js';
+import { allowed, colorFit, colorsOf, correct, describe, emptyState, mentions, phrase, rank, understand } from '../web/chat.js';
 
 const talk = (...msgs) => msgs.reduce((r, m) => understand(m, r.state), { state: emptyState() });
 
@@ -65,10 +65,35 @@ test('is honest about prices, sizes and lookalike names', () => {
   assert.equal(talk('cheap red heels').state.category, 'shoes');
 });
 test('checks labels without matching inside words', () => {
-  const item = { n: 'Tapered Leather Boot', c: 'boots', k: 'Navy' };
-  assert.ok(matches(item, { ...emptyState(), category: 'boots', colors: ['blue'] }));
-  assert.ok(!matches(item, { ...emptyState(), colors: ['red'] }), '"Tapered" is not red');
-  assert.ok(!matches(item, { ...emptyState(), without: ['leather'] }));
+  const item = { n: 'Tapered Leather Boot', c: 'boots', k: 'Navy', p: { blue: 0.8 } };
+  assert.ok(allowed(item, { ...emptyState(), category: 'boots' }));
+  assert.equal(colorFit(item, 'blue'), 3);
+  assert.equal(colorFit(item, 'red'), 0, '"Tapered" is not red');
+  assert.ok(!allowed(item, { ...emptyState(), without: ['leather'] }));
+  assert.ok(!allowed(item, { ...emptyState(), without: ['blue'] }));
+});
+test('a color search needs the label and the photo to agree', () => {
+  const bag = (k, p, n = 'Tote Bag') => ({ n, c: 'handbags', k, p });
+  assert.equal(colorFit(bag('Black', { black: 0.9 }), 'black'), 3);
+  assert.equal(colorFit(bag('Black', { brown: 0.9 }), 'black'), 0, 'labelled black, photo is brown');
+  assert.equal(colorFit(bag('Tan', { brown: 0.9 }), 'black'), 0);
+  assert.equal(colorFit(bag('Tan', { black: 0.9 }), 'black'), 0, 'labelled tan');
+  assert.equal(colorFit(bag('', { black: 0.9 }), 'black'), 2, 'no label, so the photo decides');
+  assert.equal(colorFit(bag('Navy', { black: 0.7, blue: 0.2 }), 'blue'), 2, 'dark navy');
+  const items = [bag('Tan', { brown: 0.9 }), bag('Black/White', { black: 0.5, white: 0.4 }), bag('Black', { black: 0.9 }), bag('Black', { brown: 1 })];
+  assert.deepEqual(rank([0, 1, 2, 3], items, { ...emptyState(), category: 'handbags', colors: ['black'] }), [2, 1]);
+  assert.deepEqual(colorsOf([...items, ...items, ...items], 'handbags'), ['black', 'brown', 'white'].filter(c => c !== 'white' || colorFit(items[1], 'white') >= 2));
+});
+test('understands typos and leaves real words alone', () => {
+  const s = m => understand(m).state;
+  for (const [m, c, k] of [['a blag bag', 'handbags', 'black'], ['blak shose', 'shoes', 'black'], ['balck boots', 'boots', 'black'], ['yelow sofa', 'sofas', 'yellow'],
+    ['bleu rug', 'rugs', 'blue'], ['grean chiar', 'chairs', 'green'], ['purpel pilow', 'pillows', 'purple'], ['broun wallett', 'wallets', 'brown'], ['wite snekers', 'shoes', 'white'],
+    ['red soffa', 'sofas', 'red'], ['pinck hadnbag', 'handbags', 'pink'], ['gold neckless', 'necklaces', 'gold'], ['orenge lampp', 'lamps', 'orange']])
+    assert.deepEqual([s(m).category, s(m).colors], [c, [k]], m);
+  assert.equal(understand('blag bag').fixes[0].join(), 'blag,black');
+  assert.equal(understand('black sunglases').kind, 'absent');
+  assert.deepEqual(correct('nike shoes', new Set(['nike'])).fixes, []);
+  for (const m of ['show me something nice for the living room', 'black leather boots with laces', 'what about a round wooden table']) assert.deepEqual(correct(m).fixes, [], m);
 });
 test('describes the search', () => {
   assert.equal(describe(talk('black boots without laces').state), 'black boots, no laces');

@@ -48,7 +48,7 @@ const STYLE = new Set(('leather suede velvet linen cotton wool canvas denim silk
   'oval rectangular curved flat heeled pointed open closed ankle knee running walking hiking training office outdoor indoor kids ' +
   'mens womens men women men\'s women\'s kid\'s unisex lace laces zip buckle strap straps wheels storage drawers arms cushioned tufted ' +
   'upholstered folding adjustable luxury beautiful pretty cute stylish diamond pearl sapphire ruby emerald ' +
-  'heart winter summer beach party wedding').split(' '));
+  'heart chain corner winter summer beach party wedding').split(' '));
 
 const ORDINALS = { first: 1, second: 2, third: 3, fourth: 4, fifth: 5, sixth: 6, last: -1 };
 const FILLER = new Set(('a an the some any i im i\'m me my you we it is are am be do does can could would should will please ' +
@@ -77,9 +77,58 @@ const findColors = text => [...new Set((text.match(/[a-z-]+/g) ?? []).map(w => C
 
 export const emptyState = () => ({ category: null, colors: [], words: [], without: [], page: 0 });
 
+// ---- typos. Sound-alike letters cost half as much, so "blag" is closer to "black" than it looks.
+const SOUNDS = ['ckgq', 'sz', 'fv', 'bp', 'dt', 'mn', 'eiy', 'aoue'];
+const alike = (a, b) => SOUNDS.some(g => g.includes(a) && g.includes(b));
+function distance(a, b) {
+  const d = Array.from({ length: a.length + 1 }, (_, i) => [i, ...Array(b.length).fill(0)]);
+  for (let j = 1; j <= b.length; j++) d[0][j] = j;
+  for (let i = 1; i <= a.length; i++) for (let j = 1; j <= b.length; j++) {
+    const x = a[i - 1], y = b[j - 1];
+    const add = y === 'h' || (j > 1 && (y === b[j - 2] || alike(y, b[j - 2]))) ? 0.5 : 1;  // "wite", "blak", "yelow"
+    const drop = i > 1 && x === a[i - 2] ? 0.5 : 1;                             // an extra double: "soffa"
+    d[i][j] = Math.min(d[i - 1][j] + drop, d[i][j - 1] + add, d[i - 1][j - 1] + (x === y ? 0 : alike(x, y) ? 0.5 : 1));
+    if (i > 1 && j > 1 && x === b[j - 2] && y === a[i - 2]) d[i][j] = Math.min(d[i][j], d[i - 2][j - 2] + 0.75);
+  }
+  return d[a.length][b.length];
+}
+const TARGETS = [...new Set([...Object.keys(COLOR_OF), ...WORDS.flatMap(([w]) => w.split(' ')), ...STYLE, ...ABSENT_WORDS])]
+  .filter(w => w.length > 2 && !FILLER.has(w));
+const COMMON = new Set(('with without from under over than then also very more less most least other others another same different next back ' +
+  'here where when who why will can could have been were was not no yes good best nice great love size price cost work home house ' +
+  'room living bedroom kitchen bathroom gift someone person people time day night year old new used first second third fourth fifth sixth last boat boats chest mattress').split(' '));
+const isWord = w => FILLER.has(w) || COMMON.has(w) || COLOR_OF[w] || TARGETS.includes(w);
+
+const HEARD = { neckless: 'necklace', necklesses: 'necklaces', cushon: 'cushion', cusion: 'cushion', coach: 'couch', dinning: 'dining' };
+
+// Corrects words that are not in the vocabulary or in any product name (known).
+export function correct(text, known = new Set()) {
+  const fixes = [], present = new Set(text.match(/[a-z]+/g) ?? []);
+  const out = text.replace(/[a-z]{4,}/g, w => {
+    if (isWord(w) || known.has(w)) return w;
+    if (HEARD[w]) { fixes.push([w, HEARD[w]]); return HEARD[w]; }
+    const limit = w.length <= 5 ? 1 : 1.5;
+    let best = null;
+    for (const t of TARGETS) {
+      if (present.has(t) || Math.abs(t.length - w.length) > 2 || (t[0] !== w[0] && !alike(t[0], w[0]))) continue;
+      const cost = distance(w, t) - (COLOR_OF[t] ? 0.1 : 0);  // colors matter most, so they win ties
+      let same = 0;
+      while (same < w.length && w[same] === t[same]) same++;
+      if (cost <= limit && (!best || cost < best.cost || (cost === best.cost && same > best.same))) best = { t, cost, same };
+    }
+    if (!best) return w;
+    fixes.push([w, best.t]);
+    return best.t;
+  });
+  return { text: out, fixes };
+}
+
 // Returns { kind, state, ... } where kind is help | thanks | more | like | search | unclear.
-export function understand(message, state = emptyState()) {
-  const text = message.toLowerCase().replace(/[’]/g, "'").trim();
+export function understand(message, state = emptyState(), known = new Set()) {
+  const { text, fixes } = correct(message.toLowerCase().replace(/[’]/g, "'").trim(), known);
+  return { ...read(text, state), fixes };
+}
+function read(text, state) {
   const active = Boolean(state.category || state.colors.length || state.words.length);
   if (/^(thanks?|thank you|thx|great|perfect|cool|nice)\b[\s!.]*$/.test(text)) return { kind: 'thanks', state };
   if (/^(help|hi|hey|hello|yo)\b[\s!.]*$/.test(text) || /what can you do|who are you|how do(es)? (you|this|it) work/.test(text))
@@ -153,11 +202,56 @@ export const mentions = (items, w) => {
   return items.reduce((n, it) => n + (forms.some(f => has(it.n.toLowerCase(), f)) ? 1 : 0), 0);
 };
 
-// Items: { n: name, c: category, k: color }. Checks labels for hard requirements the model can miss.
-export function matches(item, s, strictColor = true) {
+// ---- checking results. Items: { n: name, c: category, k: color label, p: { color: share of the photo } }.
+export function allowed(item, s) {
   if (s.category && item.c !== s.category) return false;
   const text = `${item.n} ${item.k}`.toLowerCase();
-  if (s.without.some(w => has(text, w) || has(text, w.replace(/s$/, '')) || (COLOR_OF[w] && COLORS[COLOR_OF[w]].some(x => has(text, x))))) return false;
-  if (strictColor && s.colors.length && !s.colors.some(c => COLORS[c].some(x => has(text, x)))) return false;
-  return true;
+  return !s.without.some(w => has(text, w) || has(text, w.replace(/s$/, '')) ||
+    (COLOR_OF[w] && (labels(item).has(COLOR_OF[w]) || (item.p?.[COLOR_OF[w]] ?? 0) > 0.35)));
+}
+
+// Colors a camera or a lamp easily turns into each other.
+const NEAR = {
+  black: ['grey'], white: ['beige', 'grey'], grey: ['black', 'white', 'blue'], red: ['pink', 'orange', 'brown'], orange: ['red', 'brown', 'yellow'],
+  yellow: ['orange', 'beige', 'green'], green: ['yellow', 'grey', 'blue'], blue: ['purple', 'grey', 'black'], purple: ['pink', 'blue', 'red'],
+  pink: ['red', 'purple', 'beige', 'orange'], brown: ['orange', 'beige', 'red'], beige: ['white', 'yellow', 'brown', 'grey', 'pink'],
+  gold: ['yellow', 'orange', 'brown', 'beige'],
+};
+const familiesIn = text => new Set((text.toLowerCase().match(/[a-z-]+/g) ?? []).map(w => COLOR_OF[w]).filter(Boolean));
+// The color field if it names a color, otherwise the product name.
+function labels(item) {
+  const field = familiesIn(item.k);
+  return field.size ? field : familiesIn(item.n);
+}
+
+// How well an item fits a color, using both its label and its photo:
+// 3 = both clearly agree, 2 = label with some support, 1 = only partly or only by photo, 0 = not that color.
+export function colorFit(item, color) {
+  const label = labels(item), photo = item.p ?? {};
+  const share = photo[color] ?? 0, near = NEAR[color].reduce((t, n) => t + (photo[n] ?? 0), 0);
+  if (color === 'gold') return label.has('gold') ? (near > 0.2 ? 3 : 2) : 0;  // no pixel is "gold", so trust the label
+  if (label.has(color)) {
+    if (share + near < 0.2) return 0;                      // the label says so, but the photo plainly does not
+    if (share >= 0.4) return label.size > 1 ? 2 : 3;
+    return label.size > 1 ? (share >= 0.15 ? 1 : 0) : share >= 0.12 ? 2 : 1;
+  }
+  if (!label.size) return share >= 0.55 ? 2 : 0;           // no color stated: go by the photo
+  return share >= 0.75 && [...label].some(l => NEAR[color].includes(l)) ? 1 : 0;
+}
+
+// Keeps items that meet the request, closest first, with poor color fits moved down.
+export function rank(ids, items, s) {
+  const ok = ids.filter(i => allowed(items[i], s));
+  if (!s.colors.length) return ok;
+  return ok.map((id, place) => {
+    const fits = s.colors.map(c => colorFit(items[id], c));
+    return { id, best: Math.max(...fits), at: place + fits.reduce((t, f) => t + [40, 25, 8, 0][f], 0) };
+  }).filter(x => x.best > 0).sort((a, b) => a.at - b.at).map(x => x.id);
+}
+
+// Colors this catalogue does have for a category, most common first.
+export function colorsOf(items, category) {
+  const n = {};
+  for (const it of items) if (it.c === category) for (const c of Object.keys(COLORS)) if (colorFit(it, c) >= 2) n[c] = (n[c] ?? 0) + 1;
+  return Object.entries(n).filter(([, k]) => k >= 3).sort((a, b) => b[1] - a[1]).map(([c]) => c);
 }
