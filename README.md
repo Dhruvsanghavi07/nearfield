@@ -78,14 +78,14 @@ flowchart LR
 - **The assistant** is a set of tested rules (`web/chat.js`), not a large language model. It tracks the product, color, style and exclusions across messages.
 - **Every deploy is tested.** `tests/e2e.py` opens the built site in Chromium, holds a conversation using the real model, and blocks the release if the answers are wrong.
 
-**A bug the evaluation caught.** The first build looked fine but returned only 19% of the photos that a full-precision search would (top 24, 461 text searches). CLIP puts text and photos in different regions with a few extreme dimensions, and 8-bit storage was clipping them. Centring each kind on its own mean fixed it:
+**A bug the evaluation caught.** The first build looked fine but returned only about a fifth of the photos that a full-precision search would (top 24, 461 text searches). CLIP puts text and photos in different regions with a few extreme dimensions, and 8-bit storage was clipping them. Centring each kind on its own mean fixed most of it. On the current catalogue:
 
 | Text search on the demo catalogue | Before | After |
 |---|---|---|
-| Overlap with the full-precision top 24 (`ef` = 128) | 20% | 89% |
-| Top 12 photos of the right category, before any filtering | 75% | 80% |
+| Overlap with the full-precision top 24 (`ef` = 128) | 48% | 87% |
+| Top 12 photos of the right category, before any filtering | 76% | 80% |
 
-Picking photos at random would get the category right 3% of the time. The build prints these numbers for each new catalogue.
+How bad the uncentred version is depends on which values fall just outside the 8-bit range: it was 20% on the first catalogue and 48% on this one. The centred version was 89% and 87%. Picking photos at random would get the category right 3% of the time. The build prints these numbers for each new catalogue.
 
 ## Limitations
 

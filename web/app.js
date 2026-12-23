@@ -107,6 +107,9 @@ function draw(title, result, list, page) {
   view = { title, result, list, page };
   shown = list.slice(0, (page + 1) * PAGE);
   $('title').textContent = title;
+  // Bring new results into view, but leave the page alone on "show more" or while someone types on a phone.
+  const wide = matchMedia('(min-width: 861px)').matches, top = $('title').getBoundingClientRect().top;
+  if (page === 0 && (wide ? top < 0 : document.activeElement !== $('say') && $('log').childElementCount > 2)) $('title').scrollIntoView();
   const b = t => Object.assign(document.createElement('b'), { textContent: t });
   $('stats').replaceChildren('Searched ', b(items.length.toLocaleString()), ' products in ', b(`${result.ms.toFixed(2)} ms`),
     ` by measuring ${result.measured.toLocaleString()} of them, and found `, b(`${result.right} of the ${result.total}`),
@@ -163,7 +166,7 @@ async function similar(id, colors = []) {
   state = s;
   if (!f.ids.length) return say('bot', 'I couldn\'t find anything close to that one.');
   draw(`Like: ${it.n}`, f, f.ids, 0);
-  if (matchMedia('(max-width: 860px)').matches) $('title').scrollIntoView({ block: 'start' });
+
   say('bot', f.loose ? `I found few similar ones labelled ${colors.join(' or ')}, so some of these match by look only.`
     : `These ${it.c} look most like it${colors.length ? `, in ${colors.join(' or ')}` : ''}.`);
   chips(['In black', 'In brown', 'More like the first one']);
