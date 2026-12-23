@@ -1,7 +1,7 @@
 import { describe, emptyState, matches, phrase, understand } from './chat.js';
 
 const $ = id => document.getElementById(id);
-const PAGE = 12, K = 400, EF = 512;
+const PAGE = 12, ENOUGH = 48, WIDTHS = [128, 512, 2048];  // widen the search only while too few results pass the filter
 const CLIP = 'Xenova/clip-vit-base-patch32';
 const LIB = 'https://cdn.jsdelivr.net/npm/@huggingface/transformers@4.3.2';
 let nf, D, items, ready, qptr, state = emptyState(), shown = [], view = null, model = null;
@@ -43,19 +43,21 @@ function timed(fn, ms) {
   do { fn(); n++; } while (performance.now() - t < ms);
   return (performance.now() - t) / n;
 }
-function nearest(vec) {
+function nearest(vec, s, skip = -1) {
   new Float32Array(nf.memory.buffer, qptr, D.dim).set(vec);
-  const ms = timed(() => nf.nf_search(qptr, K, EF), 8);
-  const ids = hits(nf.nf_search(qptr, K, EF)), measured = nf.nf_evaluated();
-  const slow = timed(() => nf.nf_exact(qptr, K), 16);
-  const truth = new Set(hits(nf.nf_exact(qptr, K)).slice(0, 24));
-  const right = ids.slice(0, 24).filter(i => truth.has(i)).length;
-  return { ids, ms, slow, measured, right, total: truth.size };
+  let out;
+  for (const k of WIDTHS) {
+    const ids = hits(nf.nf_search(qptr, k, k)), measured = nf.nf_evaluated();
+    out = { ...filter(ids.filter(i => i !== skip), s), k, first: ids.slice(0, 24), measured };
+    if (out.ids.length >= ENOUGH && !out.loose) break;
+  }
+  const truth = new Set(hits(nf.nf_exact(qptr, 24)));
+  return { ...out, right: out.first.filter(i => truth.has(i)).length, total: truth.size,
+    ms: timed(() => nf.nf_search(qptr, out.k, out.k), 8), slow: timed(() => nf.nf_exact(qptr, out.k), 16) };
 }
 
 // Common phrases ship with their vectors. Anything else needs CLIP's text half, fetched once on first use.
-async function loadModel() {
-  const note = say('bot', 'That needs the language model. Downloading it once, about 65 MB…');
+async function loadModel(note) {
   const { AutoTokenizer, CLIPTextModelWithProjection } = await import(LIB);
   const progress_callback = p => {
     if (p.status === 'progress' && p.file?.endsWith('.onnx') && p.total)
@@ -69,7 +71,10 @@ async function loadModel() {
 async function vectorFor(text) {
   const i = D.phrases.indexOf(text);
   if (i >= 0) return Array.from(D.phraseVectors.subarray(i * D.dim, (i + 1) * D.dim));
-  model ??= loadModel().catch(e => { model = null; throw e; });
+  if (!model) {
+    const note = say('bot', 'That needs the language model. Downloading it once, about 65 MB…');
+    model = loadModel(note).catch(e => { model = null; note.remove(); throw e; });
+  }
   const { tok, net } = await model;
   const { text_embeds } = await net(tok([text], { padding: true, truncation: true }));
   return Array.from(text_embeds.data);
@@ -126,15 +131,18 @@ function chips(list) {
 const HELP = 'Tell me what you want, such as "a green velvet sofa" or "black boots". Then narrow it: "in brown", "not leather", "more like the second one". You can also click any photo.';
 
 async function search(s, title) {
+  if (s.category && !D.categories.includes(s.category)) {
+    say('bot', `This catalogue has no ${s.category}. It does have ${D.categories.slice(0, -1).join(', ')} and ${D.categories.at(-1)}.`);
+    return;
+  }
+  const f = nearest(await vectorFor(phrase(s)), s);
   state = s;
-  const result = nearest(await vectorFor(phrase(s)));
-  const f = filter(result.ids, s);
   if (!f.ids.length) {
     say('bot', `I couldn't find any ${describe(s)}. Try fewer details or another color.`);
     chips(['Show me sofas', 'Black boots', 'What can you do?']);
     return;
   }
-  draw(title ?? describe(s), result, f.ids, 0);
+  draw(title ?? describe(s), f, f.ids, 0);
   const what = describe(s);
   say('bot', f.loose
     ? (f.exactColor ? `Only ${f.exactColor} of these ${f.exactColor === 1 ? 'is' : 'are'} labelled ${s.colors.join(' or ')}, so I added the closest by look.`
@@ -147,11 +155,11 @@ async function similar(id, colors = []) {
   const it = items[id];
   const vec = Array.from(new Float32Array(nf.memory.buffer, nf.nf_get(id), D.dim));
   const s = { ...emptyState(), category: it.c, colors };
-  const result = nearest(vec);
-  const f = filter(result.ids.filter(i => i !== id), s);
+  const f = nearest(vec, s, id);
   state = s;
   if (!f.ids.length) return say('bot', 'I couldn\'t find anything close to that one.');
-  draw(`Like: ${it.n}`, result, f.ids, 0);
+  draw(`Like: ${it.n}`, f, f.ids, 0);
+  if (matchMedia('(max-width: 860px)').matches) $('title').scrollIntoView({ block: 'start' });
   say('bot', f.loose ? `I found few similar ones labelled ${colors.join(' or ')}, so some of these match by look only.`
     : `These ${it.c} look most like it${colors.length ? `, in ${colors.join(' or ')}` : ''}.`);
   chips(['In black', 'In brown', 'More like the first one']);

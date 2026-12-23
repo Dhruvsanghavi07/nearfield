@@ -134,9 +134,10 @@ class Clip:
         import onnxruntime as ort
         from huggingface_hub import hf_hub_download
         from tokenizers import Tokenizer
+        self.tok = Tokenizer.from_file(hf_hub_download(MODEL, "tokenizer.json"))
+        self.tok.encode("a photo")  # fail here, not after ten minutes of embedding, if the library changes
         self.vision = ort.InferenceSession(hf_hub_download(MODEL, "onnx/vision_model.onnx"))
         self.words = ort.InferenceSession(hf_hub_download(MODEL, "onnx/text_model_quantized.onnx"))
-        self.tok = Tokenizer.from_file(hf_hub_download(MODEL, "tokenizer.json"))
 
     def images(self, batch):
         x = np.stack([np.asarray(im.resize((224, 224), Image.BICUBIC), "f4") / 255 for im in batch])
@@ -212,6 +213,8 @@ def main():
     (CACHE / "photos").mkdir(parents=True, exist_ok=True)
     items, clip = choose(), Clip()
     print(f"{len(items):,} products")
+    texts = phrases()
+    vectors = clip.text([t for t, _, _ in texts])
     x = embed(items, clip)
 
     # Near-identical photos (the same item in another listing) make dull results: keep the first of each.
@@ -226,8 +229,6 @@ def main():
     index = nearfield.Index(x.shape[1], metric="cosine", storage="u8", M=12)
     index.add(x)
     index.save(str(out / "index.bin"))
-    texts = phrases()
-    vectors = clip.text([t for t, _, _ in texts])
     report = evaluate(items, x, texts, vectors, index)
 
     def save(i):

@@ -19,12 +19,17 @@ jobs:
       - uses: actions/setup-node@v4
         with: { node-version: "22" }
       - run: pip install . -r web/requirements.txt
-      - uses: actions/cache@v4  # product photos and their embeddings, which rarely change
+      - uses: actions/cache/restore@v4  # product photos and their embeddings, which rarely change
         with:
           path: ~/.cache/nearfield-demo
           key: catalogue-${{ hashFiles('web/build.py') }}
           restore-keys: catalogue-
       - run: python web/build.py site
+      - uses: actions/cache/save@v4
+        if: always()  # keep finished downloads even when a later step fails
+        with:
+          path: ~/.cache/nearfield-demo
+          key: catalogue-${{ hashFiles('web/build.py') }}-${{ github.run_id }}
       - uses: actions/upload-pages-artifact@v3
         with: { path: site }
   # A separate job, so a failed deploy can be retried without uploading the site twice.
