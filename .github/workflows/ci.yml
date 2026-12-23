@@ -1,0 +1,27 @@
+name: CI
+on:
+  push:
+  pull_request:
+jobs:
+  test:
+    strategy:
+      matrix:
+        os: [ubuntu-latest, macos-latest]  # x86 (AVX2/AVX-512) and Apple silicon (NEON)
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with: { python-version: "3.12" }
+      - run: c++ -std=c++17 -O3 -Wall -Wextra -Werror -pthread tests/test_core.cpp -o test_core && ./test_core
+      - run: pip install ".[dev]"
+      - run: pytest -q tests
+      - run: ruff check .
+  sanitizers:
+    runs-on: ubuntu-latest
+    strategy:
+      matrix:
+        sanitizer: ["address,undefined", thread]
+    steps:
+      - uses: actions/checkout@v4
+      - run: g++ -std=c++17 -O1 -g -fsanitize=${{ matrix.sanitizer }} -fno-sanitize-recover=all -pthread tests/test_core.cpp -o t
+      - run: setarch -R ./t

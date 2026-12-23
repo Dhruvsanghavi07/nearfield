@@ -1,0 +1,21 @@
+[build-system]
+requires = ["setuptools>=68", "pybind11>=2.12"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "nearfield"
+version = "0.1.0"
+description = "Approximate nearest-neighbour search (HNSW) in C++ with Python and WebAssembly builds"
+requires-python = ">=3.9"
+dependencies = ["numpy"]
+license = { text = "MIT" }
+
+[project.optional-dependencies]
+dev = ["pytest", "ruff", "pillow"]
+bench = ["hnswlib", "faiss-cpu"]
+
+[tool.setuptools]
+packages = []
+
+[tool.ruff]
+line-length = 120
