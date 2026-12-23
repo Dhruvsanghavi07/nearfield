@@ -1,10 +1,10 @@
-import { describe, emptyState, matches, mentions, phrase, understand } from './chat.js';
+import { colorsOf, describe, emptyState, mentions, phrase, rank, understand } from './chat.js';
 
 const $ = id => document.getElementById(id);
 const PAGE = 12, ENOUGH = 48, WIDTHS = [128, 512, 2048];  // widen only while too few results pass the filter
 const CLIP = 'Xenova/clip-vit-base-patch32';
 const LIB = 'https://cdn.jsdelivr.net/npm/@huggingface/transformers@4.3.2';
-let nf, D, items, ready, qptr, state = emptyState(), shown = [], view = null, model = null;
+let nf, D, items, vocabulary, ready, qptr, state = emptyState(), shown = [], view = null, model = null;
 
 // ---- loading
 async function download(url, onProgress) {
@@ -48,11 +48,11 @@ function nearest(vec, s, skip = -1) {
   let out;
   for (const k of WIDTHS) {
     const ids = hits(nf.nf_search(qptr, k, k)), measured = nf.nf_evaluated();
-    out = { ...filter(ids.filter(i => i !== skip), s), k, first: ids.slice(0, 24), measured };
-    if (out.ids.length >= ENOUGH && !out.loose) break;
+    out = { ids: rank(ids.filter(i => i !== skip), items, s), k, first: ids.slice(0, 24), measured };
+    if (out.ids.length >= ENOUGH) break;
   }
-  if (out.ids.length < PAGE) {  // rare: rank the whole catalogue rather than miss items that do exist
-    out = { ...out, ...filter(hits(nf.nf_exact(qptr, items.length)).filter(i => i !== skip), s) };
+  if (out.ids.length < ENOUGH) {  // rare: rank the whole catalogue rather than miss items that do exist
+    out.ids = rank(hits(nf.nf_exact(qptr, items.length)).filter(i => i !== skip), items, s);
   }
   const truth = new Set(hits(nf.nf_exact(qptr, 24)));
   return { ...out, right: out.first.filter(i => truth.has(i)).length, total: truth.size,
@@ -82,15 +82,6 @@ async function vectorFor(text) {
   const { text_embeds } = await net(tok([text], { padding: true, truncation: true }));
   const v = Array.from(text_embeds.data), size = Math.hypot(...v);
   return v.map((x, d) => x / size - D.textMean[d]);  // centred like the photos (see build.py)
-}
-
-// Ranked ids that pass the hard requirements (category, "no leather", color label). If no label
-// matches the color, fall back to how the photo looks and say so.
-function filter(ids, s) {
-  const strict = ids.filter(i => matches(items[i], s));
-  if (strict.length >= 3 || !s.colors.length) return { ids: strict, loose: false };
-  const loose = ids.filter(i => !strict.includes(i) && matches(items[i], s, false));
-  return { ids: [...strict, ...loose], loose: loose.length > 0, exactColor: strict.length };
 }
 
 // ---- page
@@ -141,23 +132,24 @@ function missing(thing) {
   say('bot', `Sorry, this catalogue has no ${thing}. It covers shoes, bags, hats, jewelry, furniture, lighting, rugs and home decor.`);
   chips(['Black handbags', 'Gold rings', 'A green sofa']);
 }
-async function search(s, title) {
+async function search(s, fixes = []) {
   if (s.category && !D.categories.includes(s.category)) {
     return missing(s.category);
   }
   const f = nearest(await vectorFor(phrase(s)), s);
   state = s;
   if (!f.ids.length) {
-    say('bot', `I couldn't find any ${describe(s)}. Try fewer details or another color.`);
-    chips(['Show me sofas', 'Black boots', 'What can you do?']);
+    const have = s.category && s.colors.length ? colorsOf(items, s.category).slice(0, 4) : [];
+    say('bot', have.length ? `I couldn't find any ${describe(s)}. This catalogue has ${s.category} in ${have.join(', ')}.`
+      : `I couldn't find any ${describe(s)}. Try fewer details or another color.`);
+    chips(have.length ? have.slice(0, 3).map(c => `${c[0].toUpperCase()}${c.slice(1)} ${s.category}`) : ['Green sofas', 'Black boots', 'Gold rings']);
     return;
   }
-  draw(title ?? describe(s), f, f.ids, 0);
+  draw(describe(s), f, f.ids, 0);
+  const read = fixes.length ? `I read "${fixes.map(x => x[0]).join(', ')}" as "${fixes.map(x => x[1]).join(', ')}". ` : '';
   const what = describe(s);
-  say('bot', f.loose
-    ? (f.exactColor ? `Only ${f.exactColor} of these ${f.exactColor === 1 ? 'is' : 'are'} labelled ${s.colors.join(' or ')}, so I added the closest by look.`
-      : `Nothing suitable is labelled ${s.colors.join(' or ')}, so these are the closest by look.`)
-    : `Here are ${f.ids.length > PAGE ? 'the best matches' : f.ids.length === 1 ? 'the one match' : `${f.ids.length} matches`} for ${what}. ${s.without.length ? 'I can only check product names for that, so look at the photos too.' : 'Want to narrow it down?'}`);
+  say('bot', read + (f.ids.length > PAGE ? `Here are the best matches for ${what}.` : f.ids.length === 1 ? `I found just one match for ${what}.`
+    : `I found just ${f.ids.length} matches for ${what}.`) + (s.without.length ? ' I can only check product names for that, so look at the photos too.' : ' Want to narrow it down?'));
   const next = ['black', 'brown', 'blue', 'white'].filter(c => !s.colors.includes(c)).slice(0, 2).map(c => `In ${c}`);
   chips([...next, 'More like the first one']);
 }
@@ -167,11 +159,9 @@ async function similar(id, colors = []) {
   const s = { ...emptyState(), category: it.c, colors };
   const f = nearest(vec, s, id);
   state = s;
-  if (!f.ids.length) return say('bot', 'I couldn\'t find anything close to that one.');
+  if (!f.ids.length) return say('bot', colors.length ? `I couldn't find similar ${it.c} in ${colors.join(' or ')}.` : 'I couldn\'t find anything close to that one.');
   draw(`Like: ${it.n}`, f, f.ids, 0);
-
-  say('bot', f.loose ? `I found few similar ones labelled ${colors.join(' or ')}, so some of these match by look only.`
-    : `These ${it.c} look most like it${colors.length ? `, in ${colors.join(' or ')}` : ''}.`);
+  say('bot', `These ${it.c} look most like it${colors.length ? `, in ${colors.join(' or ')}` : ''}.`);
   chips(['In black', 'In brown', 'More like the first one']);
 }
 
@@ -182,7 +172,7 @@ async function ask(text, id = null) {
   try {
     if (id != null) { say('me', 'More like this', id); await similar(id); return; }
     say('me', text);
-    const u = understand(text, state);
+    const u = understand(text, state, vocabulary);
     if (u.kind === 'help') { say('bot', HELP); chips(['Red shoes', 'A green sofa', 'Gold rings']); }
     else if (u.kind === 'thanks') say('bot', 'You\'re welcome. Tell me if you want to look for something else.');
     else if (u.kind === 'unclear') { say('bot', 'I only help with finding products, and I didn\'t catch one there. Try something like "blue rug" or "leather backpack".'); chips(['Blue rugs', 'Brown backpacks', 'What can you do?']); }
@@ -195,7 +185,7 @@ async function ask(text, id = null) {
     } else if (u.kind === 'absent') missing(u.thing);
     // An unknown product that hardly any name mentions is not here, so say so instead of showing lookalikes.
     else if (u.thing && u.state.words.length <= 3 && mentions(items, u.thing) < 3) missing(u.thing);
-    else await search(u.state);
+    else await search(u.state, u.fixes);
   } catch (e) {
     console.error(e);
     say('bot', 'The language model didn\'t load, so I can only search by plain product and color for now, such as "black boots".');
@@ -243,7 +233,12 @@ try {
     download('catalog.json').then(b => JSON.parse(new TextDecoder().decode(b))), download('phrases.bin'), download('nearfield.wasm'),
     download('index.bin', n => { $('title').textContent = `Loading the catalogue… ${(n / 1e6).toFixed(1)} MB`; })]);
   D = { ...cat, phraseVectors: new Int8Array(ph.buffer) };
-  items = cat.items.map(([n, c, k]) => ({ n, c: cat.categories[c], k }));
+  // p holds [color, percent, color, percent, ...] measured from the photo.
+  items = cat.items.map(([n, c, k, p]) => ({ n, c: cat.categories[c], k,
+    p: Object.fromEntries(p.flatMap((x, i) => i % 2 ? [] : [[cat.colors[x], p[i + 1] / 100]])) }));
+  const seen = new Map();
+  for (const it of items) for (const w of new Set(it.n.toLowerCase().match(/[a-z]{4,}/g))) seen.set(w, (seen.get(w) ?? 0) + 1);
+  vocabulary = new Set([...seen].filter(([, n]) => n > 2).map(([w]) => w));  // rarer ones are often typos themselves
   nf = await engine(wasm);
   const p = nf.nf_alloc(index.length);
   new Uint8Array(nf.memory.buffer, p, index.length).set(index);

@@ -76,6 +76,8 @@ flowchart LR
 - **Data:** about 13,000 products in 30 categories from [Amazon Berkeley Objects](https://amazon-berkeley-objects.s3.amazonaws.com/index.html), with near-duplicate photos removed.
 - **Matching words to photos:** [CLIP ViT-B/32](https://huggingface.co/Xenova/clip-vit-base-patch32) turns both into 512 numbers in the same space. Common phrases ship with their vectors, so the 65 MB text model downloads only when someone types something new.
 - **The assistant** is a set of tested rules (`web/chat.js`), not a large language model. It tracks the product, color, style and exclusions across messages.
+- **Colors are checked against the photo.** Seller labels are sometimes wrong or name a second color, so the build measures the colors in every photo and results need the label and the photo to agree. Over 232 color searches, judged separately by CLIP, the share of top-12 photos in the right color rose from 83.4% to 86.7% (red: 84% to 94%).
+- **Typos:** "blag bag" is read as "black bag", and the assistant says so.
 - **Every deploy is tested.** `tests/e2e.py` opens the built site in Chromium, holds a conversation using the real model, and blocks the release if the answers are wrong.
 
 **A bug the evaluation caught.** The first build looked fine but returned only about a fifth of the photos that a full-precision search would (top 24, 461 text searches). CLIP puts text and photos in different regions with a few extreme dimensions, and 8-bit storage was clipping them. Centring each kind on its own mean fixed most of it. On the current catalogue:

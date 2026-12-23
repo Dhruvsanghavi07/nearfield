@@ -24,6 +24,7 @@ from pathlib import Path
 
 import nearfield
 import numpy as np
+from colors import NAMES, shares
 from PIL import Image
 
 HERE = Path(__file__).resolve().parent
@@ -250,12 +251,26 @@ def main():
     with ThreadPoolExecutor(8) as pool:
         list(pool.map(save, range(len(items))))
 
+    def seen(i):
+        p = shares(photo(items[i]))
+        top = [c for c in np.argsort(-p)[:4] if p[c] >= 0.05]
+        return [int(v) for c in top for v in (c, round(100 * p[c]))]
+    with ThreadPoolExecutor(4) as pool:
+        photo_colors = list(pool.map(seen, range(len(items))))
+
     cats = sorted({it["c"] for it in items})
     (out / "catalog.json").write_text(json.dumps({
-        "dim": x.shape[1], "categories": cats, "report": report,
-        "items": [[it["n"], cats.index(it["c"]), it["k"]] for it in items],
+        "dim": x.shape[1], "categories": cats, "colors": NAMES, "report": report,
+        "items": [[it["n"], cats.index(it["c"]), it["k"], p] for it, p in zip(items, photo_colors)],
         "phrases": [t for t, _, _ in texts], "textMean": [round(float(v), 6) for v in text_mean]}, separators=(",", ":"), ensure_ascii=False))
     np.round(vectors * 127 / np.abs(vectors).max(1, keepdims=True)).astype("i1").tofile(out / "phrases.bin")
+    # Color check. CLIP judges each result's color on its own, as a second opinion that the ranking never sees.
+    judge = Clip.unit(clip.text([f"a photo of a {n} product" for n in NAMES]) - text_mean)
+    sim = x @ judge.T
+    order = np.argsort(-(vectors @ x.T), axis=1).astype("i4")
+    np.concatenate([(sim - sim.mean(0)).argmax(1).astype("i4"), order.ravel()]).tofile(out / "check.bin")
+    subprocess.run(["node", str(HERE / "check_colors.mjs"), str(out)], check=True)
+    (out / "check.bin").unlink()
     results = HERE.parent / "bench" / "results.json"
     shutil.copy(results, out / "bench.json")
     for f in ("index.html", "app.js", "chat.js"):

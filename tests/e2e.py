@@ -49,6 +49,10 @@ with sync_playwright() as p:
     ask("red running shoes", "red running shoes", ["shoe", "sneaker", "running", "trainer"], 4)
     ask("a ring with a big blue stone", "blue", ["ring"], 8)
     ask("floral rug", "floral rug", ["rug", "floral"], 8)
+    ask("a blag bag", "black bag", ["bag", "tote", "backpack", "clutch", "satchel", "purse"], 8)  # a typo a real user made
+    assert 'I read "blag" as "black"' in page.locator(".bot").last.inner_text()
+    ask("black handbags", "black handbags", ["black"], 10)
+    ask("white sneakers", "white sneakers", ["white"], 9)
     # Things the catalogue lacks must be refused, with the previous results left alone.
     for text in ("a black sunglasses", "trampoline", "watches"):
         before = page.inner_text("#title")
