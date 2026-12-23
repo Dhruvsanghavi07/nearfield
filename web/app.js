@@ -151,7 +151,7 @@ async function search(s, title) {
   say('bot', f.loose
     ? (f.exactColor ? `Only ${f.exactColor} of these ${f.exactColor === 1 ? 'is' : 'are'} labelled ${s.colors.join(' or ')}, so I added the closest by look.`
       : `Nothing suitable is labelled ${s.colors.join(' or ')}, so these are the closest by look.`)
-    : `Here are ${f.ids.length > PAGE ? 'the best matches' : f.ids.length === 1 ? 'the one match' : `${f.ids.length} matches`} for ${what}. Want to narrow it down?`);
+    : `Here are ${f.ids.length > PAGE ? 'the best matches' : f.ids.length === 1 ? 'the one match' : `${f.ids.length} matches`} for ${what}. ${s.without.length ? 'I can only check product names for that, so look at the photos too.' : 'Want to narrow it down?'}`);
   const next = ['black', 'brown', 'blue', 'white'].filter(c => !s.colors.includes(c)).slice(0, 2).map(c => `In ${c}`);
   chips([...next, 'More like the first one']);
 }

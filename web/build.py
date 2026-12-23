@@ -93,6 +93,9 @@ def choose():
         if kind not in CATEGORY or not name or image not in paths:
             continue
         title = re.sub(r"\s+", " ", name["value"]).strip()
+        title = re.sub(r"^(\[?find\.?\]?\s+)?Amazon Brand\s*[-–:]*\s*", "", title)
+        if "swatch" in title.lower():  # fabric samples listed as furniture
+            continue
         color = english(p.get("color")) or {}
         # The same product is listed once per size; keep one photo per name without its size.
         key = re.sub(r"[\d.]+", "", title.lower())
