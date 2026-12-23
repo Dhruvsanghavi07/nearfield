@@ -213,11 +213,12 @@ export function allowed(item, s) {
 // Colors a camera or a lamp easily turns into each other.
 const NEAR = {
   black: ['grey'], white: ['beige', 'grey'], grey: ['black', 'white', 'blue'], red: ['pink', 'orange', 'brown'], orange: ['red', 'brown', 'yellow'],
-  yellow: ['orange', 'beige', 'green'], green: ['yellow', 'grey', 'blue'], blue: ['purple', 'grey', 'black'], purple: ['pink', 'blue', 'red'],
-  pink: ['red', 'purple', 'beige', 'orange'], brown: ['orange', 'beige', 'red'], beige: ['white', 'yellow', 'brown', 'grey', 'pink'],
+  yellow: ['orange', 'beige', 'green'], green: ['yellow', 'grey', 'blue', 'black'], blue: ['purple', 'grey', 'black'], purple: ['pink', 'blue', 'red', 'black'],
+  pink: ['red', 'purple', 'beige', 'orange', 'white'], brown: ['orange', 'beige', 'red', 'black'], beige: ['white', 'yellow', 'brown', 'grey', 'pink'],
   gold: ['yellow', 'orange', 'brown', 'beige'],
 };
-const familiesIn = text => new Set((text.toLowerCase().match(/[a-z-]+/g) ?? []).map(w => COLOR_OF[w]).filter(Boolean));
+// "Yellow gold" is gold and "white gold" looks silver.
+const familiesIn = text => new Set((text.toLowerCase().replace(/\b(yellow|rose|pink)[ -]gold/g, 'gold').replace(/\bwhite[ -]gold/g, 'silver').match(/[a-z-]+/g) ?? []).map(w => COLOR_OF[w]).filter(Boolean));
 // The color field if it names a color, otherwise the product name.
 function labels(item) {
   const field = familiesIn(item.k);
@@ -235,6 +236,7 @@ export function colorFit(item, color) {
     if (share >= 0.4) return label.size > 1 ? 2 : 3;
     return label.size > 1 ? (share >= 0.15 ? 1 : 0) : share >= 0.12 ? 2 : 1;
   }
+  if (!label.size && /\b(clear|transparent)\b/i.test(`${item.k} ${item.n}`)) return 0;
   if (!label.size) return share >= 0.55 ? 2 : 0;           // no color stated: go by the photo
   return share >= 0.75 && [...label].some(l => NEAR[color].includes(l)) ? 1 : 0;
 }

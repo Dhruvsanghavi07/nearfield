@@ -36,7 +36,7 @@ def name_pixels(rgb):
     grey = (s < 0.12) | (d < 0.05)
     out[grey] = ID["grey"]
     out[grey & (v >= 0.84)] = ID["white"]
-    out[(v < 0.2) | ((v < 0.32) & (s < 0.35))] = ID["black"]
+    out[(v < 0.12) | ((v < 0.32) & (d < 0.07))] = ID["black"]  # hunter green and navy are dark, not black
     return out
 
 

@@ -80,6 +80,10 @@ test('a color search needs the label and the photo to agree', () => {
   assert.equal(colorFit(bag('Tan', { black: 0.9 }), 'black'), 0, 'labelled tan');
   assert.equal(colorFit(bag('', { black: 0.9 }), 'black'), 2, 'no label, so the photo decides');
   assert.equal(colorFit(bag('Navy', { black: 0.7, blue: 0.2 }), 'blue'), 2, 'dark navy');
+  assert.equal(colorFit(bag('Clear', { black: 0.6 }), 'black'), 0, 'see-through');
+  assert.equal(colorFit(bag('Yellow Gold', { yellow: 0.9 }), 'yellow'), 0);
+  assert.ok(colorFit(bag('Yellow Gold', { yellow: 0.9 }), 'gold') > 0);
+  assert.ok(colorFit(bag('Hunter Green', { black: 0.79, green: 0.11 }), 'green') > 0, 'very dark green');
   const items = [bag('Tan', { brown: 0.9 }), bag('Black/White', { black: 0.5, white: 0.4 }), bag('Black', { black: 0.9 }), bag('Black', { brown: 1 })];
   assert.deepEqual(rank([0, 1, 2, 3], items, { ...emptyState(), category: 'handbags', colors: ['black'] }), [2, 1]);
   assert.deepEqual(colorsOf([...items, ...items, ...items], 'handbags'), ['black', 'brown', 'white'].filter(c => c !== 'white' || colorFit(items[1], 'white') >= 2));
