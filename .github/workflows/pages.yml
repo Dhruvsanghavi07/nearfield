@@ -16,14 +16,28 @@ jobs:
       - uses: actions/checkout@v4
       - uses: actions/setup-python@v5
         with: { python-version: "3.12" }
-      - run: pip install . pillow ziglang
+      - uses: actions/setup-node@v4
+        with: { node-version: "22" }
+      - run: pip install . -r web/requirements.txt
+      - uses: actions/cache/restore@v4  # product photos and their embeddings, which rarely change
+        with:
+          path: ~/.cache/nearfield-demo
+          key: catalogue-${{ hashFiles('web/build.py') }}
+          restore-keys: catalogue-
       - run: python web/build.py site
-      - uses: actions/configure-pages@v5
+      - uses: actions/cache/save@v4
+        if: always()  # keep finished downloads even when a later step fails
+        with:
+          path: ~/.cache/nearfield-demo
+          key: catalogue-${{ hashFiles('web/build.py') }}-${{ github.run_id }}
+      - run: pip install playwright && playwright install --with-deps chromium
+      - run: python tests/e2e.py site  # chats with the real page before it can go live
       - uses: actions/upload-pages-artifact@v3
         with: { path: site }
   # A separate job, so a failed deploy can be retried without uploading the site twice.
   deploy:
     needs: build
+    if: github.ref == 'refs/heads/main'
     runs-on: ubuntu-latest
     environment:
       name: github-pages

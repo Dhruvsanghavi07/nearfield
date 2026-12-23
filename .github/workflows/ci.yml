@@ -16,6 +16,7 @@ jobs:
       - run: pip install ".[dev]"
       - run: pytest -q tests
       - run: ruff check .
+      - run: node --test tests/chat.test.mjs
   sanitizers:
     runs-on: ubuntu-latest
     strategy:
