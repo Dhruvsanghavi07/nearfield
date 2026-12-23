@@ -49,6 +49,15 @@ with sync_playwright() as p:
     ask("red running shoes", "red running shoes", ["shoe", "sneaker", "running", "trainer"], 4)
     ask("a ring with a big blue stone", "blue", ["ring"], 8)
     ask("floral rug", "floral rug", ["rug", "floral"], 8)
+    # Things the catalogue lacks must be refused, with the previous results left alone.
+    for text in ("a black sunglasses", "trampoline", "watches"):
+        before = page.inner_text("#title")
+        page.fill("#say", text)
+        page.click("#send")
+        page.wait_for_function("!document.getElementById('send').disabled")
+        reply = page.locator(".bot").last.inner_text()
+        print(f"\n{text!r} -> {reply}")
+        assert "has no" in reply and page.inner_text("#title") == before
     page.locator(".item").nth(3).click()
     page.wait_for_function("document.getElementById('title').textContent.startsWith('Like:')")
     broken = page.evaluate("""async () => { await new Promise(r => setTimeout(r, 1500));

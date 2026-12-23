@@ -30,11 +30,31 @@ const plural = w => /(s|x|sh|ch)$/.test(w) ? w + 'es' : /shelf$/.test(w) ? w.rep
 const WORDS = Object.entries(CATEGORIES).flatMap(([c, ws]) => ws.flatMap(w => [[w, c], [plural(w), c]]))
   .concat(Object.keys(CATEGORIES).map(c => [c, c])).sort((a, b) => b[0].length - a[0].length);
 
+// Things people ask shops for that this catalogue does not carry. Without this list, "red dress" would
+// find dress shoes. Anything else unknown is checked against the product names by the page.
+const ABSENT = ['sunglasses', 'glasses', 'eyeglasses', 'dress', 'skirt', 'shirt', 't-shirt', 'tshirt', 'tee', 'top', 'blouse', 'sweater',
+  'hoodie', 'jumper', 'jeans', 'pants', 'trousers', 'shorts', 'leggings', 'jacket', 'coat', 'suit', 'sock', 'belt', 'tie', 'scarf', 'glove',
+  'underwear', 'bra', 'swimsuit', 'bikini', 'saree', 'kurta', 'phone', 'iphone', 'laptop', 'computer', 'tablet', 'tv', 'television', 'camera',
+  'headphone', 'earbud', 'charger', 'speaker', 'keyboard', 'car', 'bike', 'bicycle', 'book', 'toy', 'game', 'doll', 'food', 'snack',
+  'perfume', 'makeup', 'lipstick', 'shampoo', 'knife', 'pan', 'plate', 'bottle', 'towel', 'blanket', 'curtain', 'umbrella', 'pen', 'notebook', 'case', 'mouse', 'rack'];
+const ABSENT_WORDS = new Set(ABSENT.flatMap(w => [w, plural(w)]));
+
+// Words that describe a product rather than name one, so they can refine the current search.
+const STYLE = new Set(('leather suede velvet linen cotton wool canvas denim silk satin mesh rubber wooden wood oak pine metal steel iron glass ' +
+  'marble ceramic plastic wicker rattan bamboo fur faux knit quilted woven modern contemporary vintage retro classic traditional rustic ' +
+  'industrial bohemian boho minimalist minimal elegant fancy formal casual sporty cosy cozy comfy comfortable soft warm simple plain ' +
+  'floral striped stripes checked plaid patterned geometric abstract colorful colourful bright dark light shiny glossy matte ' +
+  'big bigger large larger small smaller tiny mini long longer short shorter tall taller high low wide narrow slim round square ' +
+  'oval rectangular curved flat heeled pointed open closed ankle knee running walking hiking training office outdoor indoor kids ' +
+  'mens womens men women men\'s women\'s kid\'s unisex lace laces zip buckle strap straps wheels storage drawers arms cushioned tufted ' +
+  'upholstered folding adjustable luxury beautiful pretty cute stylish diamond pearl sapphire ruby emerald ' +
+  'heart winter summer beach party wedding').split(' '));
+
 const ORDINALS = { first: 1, second: 2, third: 3, fourth: 4, fifth: 5, sixth: 6, last: -1 };
 const FILLER = new Set(('a an the some any i im i\'m me my you we it is are am be do does can could would should will please ' +
   'show find get give want wanted need looking look search for of to and or have has got something anything ones one that this ' +
   'these those there what which hey hi hello ok okay yes maybe really just like make them instead now but in with try ' +
-  'about let lets let\'s see buy think lookin how\'s how kind sort type stuff thing things only').split(' '));
+  'gift present mom dad mum wife husband friend girlfriend boyfriend sister brother birthday much many about let lets let\'s see buy think lookin how\'s how kind sort type stuff thing things only').split(' '));
 
 const has = (text, w) => new RegExp(`(^|[^a-z])${w.replace(/[-]/g, '\\-')}(?=$|[^a-z])`).exec(text);
 
@@ -67,12 +87,18 @@ export function understand(message, state = emptyState()) {
   if (/^(show |see |any |give )?(me )?(some )?(more|others?|next)( options| results| ones| please)?[\s!.?]*$/.test(text))
     return active ? { kind: 'more', state: { ...state, page: state.page + 1 } } : { kind: 'unclear', state };
 
+  if (/\b(prices?|priced|cost|costs|cheap|cheaper|cheapest|expensive|budget|discount|sale|size|sizes|stock|deliver|delivery|shipping|buy it|order|checkout)\b|how much|[$£€₹]\s*\d|\bunder \d/.test(text) && !findCategory(text))
+    return { kind: 'shop', state };
+
   const like = /(?:like|similar to|closer to|as)\s+(?:the\s+|that\s+|this\s+)?(?:(first|second|third|fourth|fifth|sixth|last)|(?:number|no\.?|#)\s*(\d+))/.exec(text)
     ?? /^(?:the\s+)?(?:(first|second|third|fourth|fifth|sixth|last)|(?:number|no\.?|#)\s*(\d+))(?:\s+one)?[\s!.]*$/.exec(text);
   if (like) return { kind: 'like', position: like[1] ? ORDINALS[like[1]] : Number(like[2]), colors: findColors(text), state };
 
   // Pull out what the person does not want, then read the rest as what they do want.
   const without = [];
+  // "Shoe rack" is not a shoe.
+  const accessory = /\b(?:shoe|boot|hat|bag|ring|rug|wine) (?:rack|cleaner|polish|box|stand|holder|pad)s?\b/.exec(text);
+  if (accessory) return { kind: 'absent', thing: accessory[0], state };
   const wanted = text.replace(/\b(?:not|no|without|except|isn't|aren't|don't want|avoid)\s+(?:any\s+|a\s+|the\s+|in\s+|made of\s+)?([a-z-]+)/g, (_, w) => {
     if (!FILLER.has(w)) without.push(w);
     return ' ';
@@ -84,11 +110,17 @@ export function understand(message, state = emptyState()) {
     (w === category || plural(w) === category)));
   if (!category && !colors.length && !words.length && !without.length) return { kind: 'unclear', state };
 
-  const refining = active && !category && (colors.length || without.length || words.length <= 2 ||
-    /^(in|with|but|make|more|less|and|only|not|no|without)\b/.test(text));
-  if (!refining) return { kind: 'search', refined: false, state: { category, colors, words, without, page: 0 } };
+  // The thing asked for is the last word before "for", "with" or "in": "black sunglasses with gold frames".
+  const head = (wanted.split(/\b(?:for|with|in|from|on)\b/)[0].match(/[a-z][a-z'-]+/g) ?? []).filter(w => words.includes(w)).at(-1);
+  if (!category && head && ABSENT_WORDS.has(head)) return { kind: 'absent', thing: head, state };
+
+  // Without a product named, only describing words change the current search. A new noun starts a new one.
+  const unknown = words.filter(w => !STYLE.has(w));
+  const cue = /^(in|with|but|make|more|less|and|only|not|no|without)\b/.test(text);
+  const refining = active && !category && (cue || !unknown.length);
+  if (!refining) return { kind: 'search', refined: false, thing: !category && unknown.includes(head) ? head : null, state: { category, colors, words, without, page: 0 } };
   return {
-    kind: 'search', refined: true,
+    kind: 'search', refined: true, thing: null,
     state: {
       category: state.category,
       colors: colors.length ? colors : state.colors.filter(c => !without.some(w => COLOR_OF[w] === c)),
@@ -114,6 +146,12 @@ export const phrase = s => {
 export const describe = s => [s.colors.join(' and '), s.words.join(' '),
   s.category ? (named(s) ? '' : s.category) : s.words.length ? '' : 'products'].filter(Boolean).join(' ') +
   (s.without.length ? `, no ${s.without.join(' or ')}` : '');
+
+// How many product names mention a word, in singular or plural.
+export const mentions = (items, w) => {
+  const forms = [w, plural(w), w.replace(/s$/, '')];
+  return items.reduce((n, it) => n + (forms.some(f => has(it.n.toLowerCase(), f)) ? 1 : 0), 0);
+};
 
 // Items: { n: name, c: category, k: color }. Checks labels for hard requirements the model can miss.
 export function matches(item, s, strictColor = true) {

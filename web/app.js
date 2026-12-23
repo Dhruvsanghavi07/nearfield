@@ -1,4 +1,4 @@
-import { describe, emptyState, matches, phrase, understand } from './chat.js';
+import { describe, emptyState, matches, mentions, phrase, understand } from './chat.js';
 
 const $ = id => document.getElementById(id);
 const PAGE = 12, ENOUGH = 48, WIDTHS = [128, 512, 2048];  // widen only while too few results pass the filter
@@ -137,10 +137,13 @@ function chips(list) {
 
 const HELP = 'Tell me what you want, such as "a green velvet sofa" or "black boots". Then narrow it: "in brown", "not leather", "more like the second one". You can also click any photo.';
 
+function missing(thing) {
+  say('bot', `Sorry, this catalogue has no ${thing}. It covers shoes, bags, hats, jewelry, furniture, lighting, rugs and home decor.`);
+  chips(['Black handbags', 'Gold rings', 'A green sofa']);
+}
 async function search(s, title) {
   if (s.category && !D.categories.includes(s.category)) {
-    say('bot', `This catalogue has no ${s.category}. It does have ${D.categories.slice(0, -1).join(', ')} and ${D.categories.at(-1)}.`);
-    return;
+    return missing(s.category);
   }
   const f = nearest(await vectorFor(phrase(s)), s);
   state = s;
@@ -183,12 +186,16 @@ async function ask(text, id = null) {
     if (u.kind === 'help') { say('bot', HELP); chips(['Red shoes', 'A green sofa', 'Gold rings']); }
     else if (u.kind === 'thanks') say('bot', 'You\'re welcome. Tell me if you want to look for something else.');
     else if (u.kind === 'unclear') { say('bot', 'I only help with finding products, and I didn\'t catch one there. Try something like "blue rug" or "leather backpack".'); chips(['Blue rugs', 'Brown backpacks', 'What can you do?']); }
+    else if (u.kind === 'shop') say('bot', 'I can\'t help with prices, sizes or orders: this is a photo search demo, and nothing is for sale. I can search by product, color and style.');
     else if (u.kind === 'more') more();
     else if (u.kind === 'like') {
       const target = shown[u.position === -1 ? shown.length - 1 : u.position - 1];
       if (target == null) say('bot', shown.length ? `I'm showing ${shown.length} items, so pick a number from 1 to ${shown.length}.` : 'Search for something first, then pick one.');
       else await similar(target, u.colors);
-    } else await search(u.state);
+    } else if (u.kind === 'absent') missing(u.thing);
+    // An unknown product that hardly any name mentions is not here, so say so instead of showing lookalikes.
+    else if (u.thing && u.state.words.length <= 3 && mentions(items, u.thing) < 3) missing(u.thing);
+    else await search(u.state);
   } catch (e) {
     console.error(e);
     say('bot', 'The language model didn\'t load, so I can only search by plain product and color for now, such as "black boots".');
