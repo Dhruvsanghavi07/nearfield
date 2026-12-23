@@ -113,7 +113,7 @@ pip install -r web/requirements.txt && python web/build.py site && python -m htt
 
 ## Credits
 
-Built by Dhruv Sanghavi with AI assistance (Claude). Code: MIT licence.
+A project by Dhruv Sanghavi. Code: MIT licence.
 
 - Demo product names and photos: Amazon.com, from Amazon Berkeley Objects by Jasmine Collins et al., "ABO: Dataset and Benchmarks for Real-World 3D Object Understanding", CVPR 2022, [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/). Photos are resized and some names shortened. The demo is not connected to Amazon.
 - Benchmarks: [Fashion-MNIST](https://github.com/zalandoresearch/fashion-mnist) (Zalando Research, MIT) and the vectors from spaCy's [en_core_web_lg](https://github.com/explosion/spacy-models/releases/tag/en_core_web_lg-3.7.1), downloaded at run time.
